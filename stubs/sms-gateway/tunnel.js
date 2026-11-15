@@ -11,7 +11,7 @@ function openTunnel(port, { timeoutMs = 40000 } = {}) {
     const timer = setTimeout(() => { ssh.kill(); finish(null); }, timeoutMs);
     const onData = (d) => {
       buf += d.toString();
-      const m = buf.match(/https:\/\/[a-z0-9]+\.lhr\.life/);
+      const m = buf.match(/https:\/\/[a-z0-9.]+\.lhr\.life/);
       if (m) finish({ url: m[0], close: () => ssh.kill() });
     };
     ssh.stdout.on('data', onData); ssh.stderr.on('data', onData);

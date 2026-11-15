@@ -63,7 +63,7 @@
 
 1. **UC-12 (ReBAC) is the weakest fit.** Verify is the identity provider and token issuer. It is not a relationship-graph authorization engine. We can show Verify carrying identity and (on a paid tenant) enriching tokens from an external engine. We should position the graph itself as a partner/open-source component (e.g. OpenFGA) and be upfront about it.
 2. **UC-10 (brands and domains)** is mostly a commercial/provisioning conversation for the custom-domain part. Themes, languages and per-brand policies are fully demoable.
-3. **UC-05 (adaptive)** depends on IBM turning features on. A convincing live demo of credential stuffing on a trial may not be possible. A pre-recorded or IBM-assisted run may be the honest answer.
+3. **UC-05 (adaptive)**: Verify's native adaptive access and threat detection are NOT usable on the trial `[LIVE]` (licence `civ.subscription`; activation refused). A live demo IS possible with an IFC-side risk engine fed by Verify's real-time events and enforcing through groups and IP rules (built, 41/41, `demo/uc05-risk/`). Be explicit that it is IFC's rules, not IBM's model.
 4. **The "everything via API" mandate is realistic for ~90% of the work.** The gaps are specific and listed in section 3.4.
 
 ---
@@ -318,9 +318,11 @@ Each section: **Verdict, what Verify provides, what we build (API/CLI only), the
 - Events API for the admin view of decisions: `GET /v1.0/events` with filters `[API]`.
 
 **What does not work as the PDF imagines**
-1. **Custom proprietary signals:** there is no documented way to feed IFC's own signals into the Trusteer risk model. What we *can* do: bring signals in as **user attributes** or via a **Flow `Function`** and let access-policy conditions act on them. That is rules-based, not part of the ML score. `[INFER]`
-2. **Credential-stuffing simulation:** adaptive risk depends on browser/device collection (the SDK) and on cross-tenant threat intel. A script hammering the token endpoint from one laptop won't look like a real distributed attack. Using proxy IPs is possible but unreliable. `[INFER]`
+1. **Custom proprietary signals:** there is no documented way to feed IFC's own signals into the Trusteer risk model. **Live result:** a user attribute as the signal does NOT work (custom/enterprise attributes in a policy rule are accepted but not enforced `[LIVE]`), and the `external_risk` webhook is never called `[LIVE]`. What works: an IFC engine fed by the real-time notification webhook that acts through **group membership** (step-up / deny) and the policy **`ipAddress` deny rule**. Rules-based, not part of the ML score.
+2. **Credential-stuffing simulation:** adaptive risk depends on browser/device collection (the SDK) and on cross-tenant threat intel. A script hammering the token endpoint from one laptop won't look like a real distributed attack; `X-Forwarded-For` is ignored `[LIVE]`, so one laptop is one IP. The built simulation varies accounts and User-Agents.
 3. Needs Adaptive access and Threat detection enabled by IBM.
+
+**Built:** `demo/uc05-risk/` + `stubs/risk-engine/` (see `DEMO-BUILD-GUIDE.md` UC-05). The plan below is superseded.
 
 **Build (if enabled)**
 1. `setup.js`: policy with adaptive levels (low = allow, medium = OTP, high = deny); a second policy keyed on an attribute-based signal (`fraud_flag=true` set by a stub fraud engine via SCIM PATCH).

@@ -30,7 +30,7 @@
 | 02 | Passkeys, OTP, TOTP fallback | **READY NOW** for the scripted path (46/46 `[LIVE]`, `verify.js` PASS: software passkey on the real tenant, AAL1/2/3 policies, real e-mail OTP, authenticator-app fallback, own SMS gateway) / NEEDS HUMAN SETUP for a real platform passkey (Touch ID) | Terminal, 3 AAL portals on :4021-4023, Verify self-care page, admin console | Passkey-only (no password) sign-in is refused by this tenant (IBM must enable); IBM SMS blocked, own gateway works; real device prompt not rehearsed |
 | 03 | Risk-aware recovery, agent-assisted | **READY NOW** for the scripted path (61 checks `[LIVE]`, `verify.js`: hosted Forgot password, agent reset + sessions ended, risk routing from real Verify signals, `ipAddress` step-up, audit) / NEEDS HUMAN for one browser pass | Recovery console `localhost:4030`, the customers' mailboxes (`mailbox.js`), a browser for the hosted pages | No AI risk score (rule-based over Verify signals); `geoLocation` rule and a foreign country not provable; self-service reset sends no "changed" e-mail in our runs; e-mail OTP quota on the trial |
 | 04 | Trusted devices, push, revoke | **READY NOW** for the scripted path (57/57 `[LIVE]`, `verify.js` PASS: 2+ devices per user, self-service register/revoke with the customer's own token, push approve/deny/fraud, hosted sign-in with device choice, audit; simulated IBM Verify app) / NEEDS HUMAN SETUP for a real phone push | "My trusted devices" page `localhost:4041`, terminal (`run.js`), IBM Verify app on 1-2 phones, admin console (users, events) | The scripted run uses a software IBM Verify app: no real APNs/FCM delivery, Face ID or app screen; Firebase / proprietary-SDK / Salesforce Marketing Cloud push for IFC's own app is not settable through the API (ask IBM); number matching has no effect |
-| 05 | Adaptive risk and fraud | PARTIAL NOW (policy view) / NEEDS BUILD + IBM | Admin console, risk stub | Threat detection inactive; IFC signals go in as `external_risk` webhook, not as Trusteer model features |
+| 05 | Adaptive risk and fraud | **PARTIAL NOW**: scripted 41/41 `[LIVE]`, `verify.js` PASS (stuffing detected and the IP blocked, step-up, deny, IFC fraud signals, admin view of a decision with its source signals); native Verify adaptive / threat detection NEED IBM | Risk-engine admin page `http://localhost:4060`, terminal (`attack.js`), browser for the hosted sign-in, admin console (policy, groups) | Scoring is IFC-side rules, not Verify's engine; threat detection cannot be activated and Trusteer is licence-gated `[LIVE]`; one laptop = one source IP |
 | 06 | Voicebot | **READY NOW** for e-mail OTP + authenticator-code step-up (scripted 32/32 `[LIVE]`) / NEEDS HUMAN SETUP for push (phone) and passkey | Terminal "caller", admin console, mailbox | Voice is simulated; SMS/voice OTP blocked on this tenant (e-mail OTP used); push and passkey step-up not yet proven |
 | 07 | App-to-voice handoff | **READY NOW** for the scripted app (terminal, 48/48 `[LIVE]`) / NEEDS HUMAN SETUP for the browser login to the real demo app, push and passkey | Terminal "app + caller", demo app Help page, admin console | Voice and the CCaaS are simulated; browser path and push not yet executed; IFC's own flow text still says "enter the OTP" (confirm) |
 | 08 | SSO and global logout | **READY NOW** for the scripted terminal path (37/37 `[LIVE]`) / NEEDS HUMAN SETUP for the real browser and back-channel (tunnel) | Browser with 3 stub apps on :4001-4003, terminal, admin console | Idle/absolute session policy has no API (confirmed); admin session kill leaves an app that trusts its own cookie signed in; back-channel delivery not yet executed |
@@ -57,7 +57,7 @@
 | 5 | Token for API client works | `demo/00-probe.js` when built (the build guide section 1.3) | PASS table |
 | 6 | Browser profiles | One clean profile for the customer persona, one for the agent/admin persona | Two separate windows, so cookies do not mix |
 | 7 | Phone | IBM Verify app installed and one account registered (UC-04 `enroll-phone.js`, 06, 14) | `[HUMAN]` |
-| 8 | Tunnel | `cloudflared` or `ngrok` running (UC-05, 08, 13) | `[HUMAN]` |
+| 8 | Tunnel | UC-05 opens its own (`ssh -R` to localhost.run, automatic); UC-08 back-channel and UC-13 need a public URL you pass in | `[HUMAN]` for UC-08 / UC-13 |
 | 9 | Mailbox | Test inbox open in a tab | `[HUMAN]` |
 
 To start the app if it is down: `node ./bin/www` from the repo root (listens on `:3000`). To re-run tenant setup (idempotent): `curl -X POST localhost:3000/setup`.
@@ -247,26 +247,29 @@ Each section: **Readiness, Prerequisites, Click path, Talk track, Show in admin 
 
 ### UC-05: Risk-based adaptive authentication and fraud signals
 
-**Readiness:** PARTIAL NOW (you can show policy conditions). Live scoring NEEDS IBM + stub.
+**Readiness:** PARTIAL NOW. Built and verified `[LIVE]` (41/41). The risk decision is made by IFC's engine stub and enforced through Verify; Verify's own adaptive access and threat detection are not usable on this trial.
 
 **Prerequisites**
-- Risk stub (`stubs/risk-engine`) running and a public tunnel URL.
-- `external_risk` webhook created and referenced from the policy.
-- IBM asked to activate Threat detection and enable Adaptive access.
+- `node demo/uc05-risk/setup.js`, then `node demo/uc05-risk/serve.js` (opens an ssh tunnel to localhost.run and creates the webhook; leave it running). Admin page: `http://localhost:4060`.
+- A browser for the hosted sign-in; passwords in `demo/out/uc05.state.json` (`users.<name>.password`, TOTP key `users.<name>.totp.secret`).
+- Customers: `ifc-demo-uc05-sophie` (attacked), `-marc` (flagged by IFC), `-lena`, `-paul`, `-nora`.
 
 **Click path**
-1. Admin console → Access policies → open `ifc-demo-risk` → show rules: low = allow, medium = MFA, high = deny.
-2. Customer window → sign in normally: allowed.
-3. Run `demo/uc05-risk/stuffing.js` (rotating IP/UA, repeated failures). The stub's counter rises; the next sign-in is stepped-up or denied.
-4. Admin console → Events: decision table.
+1. Admin console -> Access policies -> `ifc-demo-uc05-policy-risk`: rules = blocked IPs (deny), deny group, step-up group (MFA always, authenticator app), allow. Say: Verify enforces; the decision comes from IFC's engine.
+2. Browser: `node demo/uc05-risk/attack.js signin sophie`, open the URL, sign in as sophie: password only, allowed. The admin page :4060 shows an ALLOW decision with IP, device, geo.
+3. Terminal: `node demo/uc05-risk/attack.js stuffing` (one source, five accounts, automation User-Agents). Within about a second the page shows an IP decision HIGH (score 75) and the policy has an IP deny rule (Admin console -> refresh the policy). Sign in again as sophie: refused (`CSIAQ0278E`) even with the right password.
+4. Click the decision on :4060: reasons with weights and the source signals (the real Verify events: user, IP, device, geo, cause). That is the "admin view of a specific risk decision and its source signals".
+5. `node demo/uc05-risk/attack.js reset` (lifts the IP block and every control), then `attack.js account sophie`: after 3 wrong passwords the page shows MEDIUM (step-up); sign in as sophie: the authenticator-app code is now required; after 5, HIGH (deny) and Verify locks the account.
+6. IFC's own signals: `node demo/uc05-risk/attack.js signal marc` (or the form on :4060): marc is denied with no failed login; the decision shows the IFC signal and its source. Sign in as marc: refused.
+7. Admin console -> Monitor/Events: the failed sign-ins and the group and policy changes (15 to 60 s lag).
 
 **Talk track**
-- "Your own fraud signals can be a policy input through an external risk webhook. The decision is made at login, in the policy."
-- "Verify's built-in threat detection (credential stuffing, brute force) complements it once activated."
+- "Verify pushes every sign-in event to your risk service in under a second. Your engine, with your fraud list, decides; Verify enforces with step-up, deny or an IP block at the next sign-in."
+- "Verify's own credential-stuffing detection and adaptive access are licence features not active on this trial; we show them as a next step, not as something running today."
 
-**If it breaks:** Show the policy and the recorded events from rehearsal. Do not claim live Trusteer scoring.
+**If it breaks:** no outbound ssh = no real-time feed (the engine falls back to polling, 12 to 40 s). Run `node demo/uc05-risk/run.js` (70 s) and show `demo/out/uc05.json` and the decision log instead.
 
-**Honest limitation:** Threat detection is `inactive` on the tenant `[LIVE]`. `X-Forwarded-For` spoofing may not be honoured at the SaaS edge. Proprietary signals are inputs, not features of IBM's model.
+**Honest limitation:** the scoring is a few explicit rules `[INFER]`, not a learned model; the stuffing demo varies accounts and User-Agents but not source IPs (`X-Forwarded-For` is ignored `[LIVE]`; use a phone hotspot for a second IP `[HUMAN]`); `external_risk` webhooks are not called by the policy `[LIVE]`; attribute-based fraud flags are not enforced, groups are; a policy deny is not in the events API.
 
 ---
 

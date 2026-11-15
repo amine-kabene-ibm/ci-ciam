@@ -100,6 +100,13 @@ Everything below is tagged by how I know it.
 | 73 | **Entitlements for a push service `[LIVE]`, measured with a 403 matrix.** `readAuthenticatorsAnyUser` = list; `manageAuthenticatorsAnyUser` = initiation + delete; `readEnrollMFAMethodAnyUser` = signature lookup; **`authnAnyUser` = create/poll a push**. **`mfaPush` does NOT enable push** (403). `readReports` = events. No SCIM without `readUsers`. | Corrects row 52/UC-06 `CCAAS_ENTITLEMENTS` (`mfaPush` was an `[INFER]`, now measured wrong). |
 | 74 | **Revoke/disable/audit `[LIVE]`.** Disable/enable: `PATCH /v1.0/authenticators/{id}` with `Content-Type: application/json-patch+json` and `[{op:'replace',path:'/enabled',value:false}]` (204; other content types 415). Hosted login with `ACTION_MFA_ALWAYS` + `['signatures']`: 1 device -> pending page; 2 devices -> choice page (`otpMethod` metas, **order not stable, choose by device name**); approve -> code; deny -> `CSIAH3102E`. Events (`readReports`, 25-40 s lag): `resource:mfa_device`, `action: created|modified|deleted`, `self:"true"` for self-registered; push sign-ins `mfamethod:"IBM Verify Push"`, `mfaresult`, `mfadevice`. Valid policy `authnMethods` include `signatures`, `signatures_userPresence`, `anyFactor`. | Audit and step-up for UC-04 are provable. `signatures_userPresence` alone matched no device (`CSIAH0640E`): use `signatures`. |
 | 75 | **IFC's own app: authenticator client `[LIVE]`, push channel `[DOCS]`.** `POST /v1.0/authenticators/clients {name}` -> 201; extra fields (`firebase`, `type`, ...) are rejected 400. Initiation with that client id works and a device registers under it; the same push API works. `GET/DELETE /v1.0/authenticators/clients[/{id}]` list and delete. `teardown-all.js` now sweeps them. | The registration profile for IFC's branded app exists; Firebase/APNs/SFMC credentials are not settable via API: ask IBM. |
+| 76 | **UC-05: Threat detection (ITDR) cannot be activated on this trial `[LIVE]`.** `GET /v1.0/itdr/configurations/default` = `inactive` with 5 rules (credentials stuffing, multiple failed logins, compromised credentials, login deviations, abnormal user activities), each with warning/critical actions. `PUT /default` = 400 `CSICD0026E`. `POST /v1.0/itdr/configurations` (default body minus `config_id`, `tenant_id`, `created`, `modified`, ...) = **201** `{config_id, policy_id}` and auto-creates an access policy with a `threatInsights` condition (`subscriptionsNeeded:["civ.subscription"]`). `PUT` with `status:'active'` = 204 but the status **stays inactive** (also `PUT .../status`). `GET /v1.0/events?event_type=threat` = 400 `CSIAU1017E`. DELETE works. | UC-05 cannot show Verify's native credential-stuffing detection. IBM must activate it (licence `civ.subscription`). `run.js` scenario H records this every run. |
+| 77 | **UC-05: native adaptive access is licence-gated `[LIVE]`.** A policy with a `trusteer` (or `geoLocation`) condition is stored (201) with `validations.subscriptionsNeeded:["civ.subscription"]`; a sign-in against a policy with a `trusteer` or `postAuth` rule fails `CSIAC5136E "Unable to apply the access policy"`. `adaptiveRiskScoreAttributes` / `adaptiveAttributes` conditions: 400, empty body. | Corrects the old "accepted by the policy API" reading: accepted is not working. |
+| 78 | **UC-05: the `external_risk` webhook is NOT a working policy hook `[LIVE]`.** Purpose `external_risk` is creatable and a `webhooks {type:'webhooks', id}` condition is stored (the id is not even validated: a fake id is accepted), but Verify **never called the URL** (0 hits through a public tunnel) with a deny rule, `alwaysRun`, nativeApp enforcement, MFA action, allow + default deny, combined with `ipAddress`. The request/response contract is not in the docs or in `ibm-verify/verify-saas-resources`; `serverSideActions` takes no webhook; `integrationAttributes` needs an "integration" (400 `CSIBI0106E`) and there is no integrations API. | **Corrects the old plan** ("the policy calls IFC's risk service and acts on its answer"). Do not promise it. Ask IBM for the contract. |
+| 79 | **UC-05: a notification webhook delivers authentication events in real time `[LIVE]`.** `POST /config/v1.0/webhooks/ {type:'notification', purpose:['notifications'], urls:[publicUrl], authentication:{type:'basic', basic:{username,password}}, notification:{enabled:true, interests:[{name, clauses:[{operation:'include', key:'event_type', value:'authentication'}]}]}}` = 200. Verify POSTs each event to the URL **about 0.3 to 0.5 s** after it happens (first call after creation ~4 s): `data.{username, result, subtype:'user_password', cause, origin (IP), devicetype (User-Agent), messageid}`, `geoip.{country_iso_code, city_name, as_org, ...}`. Basic auth arrives as an Authorization header. `/v1.0/events` for the same events lags 12 to 40 s. | This is the feed for IFC-side fraud scoring (UC-05). It is the same webhook type as UC-13. |
+| 80 | **UC-05: which policy controls actually enforce `[LIVE]`.** Enforced: `ipAddress` MATCH/NOMATCH with a list (or CIDR) as a normal rule (`CSIAQ0278E`, effective at once after a PUT); `subjectAttributes` on `groupIds` (group **names**; adding/removing the member is effective at the next sign-in). **Accepted but NOT enforced:** `subjectAttributes` on a custom attribute and on enterprise `department` (the login is allowed); `contextAttributes riskLevel`; a rule marked `firstFactor:true` with an IP deny (the hosted login ignored it: the block only works after the password). `X-Forwarded-For` is ignored (the laptop's one IP is the only source). | A "fraud flag attribute" cannot drive a policy: use a group. One machine cannot show several source IPs. Corrects the old UC-05 build step "attribute `fraud_flag` set via SCIM". |
+| 81 | **UC-05: lock, unlock and policy reads `[LIVE]`.** An account locks at the **5th** wrong password (`pwdAccountLockedTime`); the password grant keeps answering `CSIAQ0264E` (same as for an unknown user) and the lock does not clear on its own within minutes. SCIM `PATCH password` clears it **only with a NEW password** (the same one is 400 `PWD_IN_HISTORY` / `CSIAI0021E`); send the `usershouldnotneedtoresetpassword: true` header or the next sign-in is forced to change it. Reads of a policy right after a `PUT` can return the OLD rules for a few seconds (eventually consistent): do not let a GET-then-compare decide whether to write. Group changes and policy changes by the API are logged as `resource:group` / `resource:access_policy` management events. A policy deny (`CSIAQ0278E`) did not show up in the events API. | `demo/uc05-risk` handles all three; reuse the pattern. |
+| 82 | **UC-05: `localhost.run` tunnel `[LIVE]`.** It now issues `https://<id>.app.lhr.life` (the old regex looked for `*.lhr.life` only after `.localhost.run`). `stubs/sms-gateway/tunnel.js` is fixed and verified (HTTP 200 through it, webhook delivery). The URL changes at every start. pinggy (connection reset) and serveo (needs a key) failed; cloudflared and ngrok are not installed. | Closes the tunnel `[HUMAN]` item for UC-02 `--sms-url`, UC-05, UC-08 and UC-13 as long as outbound ssh works. |
 
 ### 0.2 Blockers found and fixed during this session
 
@@ -281,23 +288,36 @@ Legend per use case: **Status** (can Bob build it fully?), **Build steps** (auto
 
 ### UC-05: Risk-based adaptive authentication and fraud signals
 
-**Status:** **Partial.** Bob can build the policy and event-collection scripts. Live risk scoring and threat intel depend on IBM.
+**Status:** **PARTIAL, built, verified `[LIVE]` 41/41** (`node demo/uc05-risk/{setup,run,verify,teardown}.js`; `demo/out/uc05.json`; torn down and rebuilt from zero). Verify's NATIVE risk engines are blocked on this trial; what is proven is the pattern "Verify real-time events -> IFC risk engine -> enforcement through Verify controls".
 
-**What `[LIVE]` told us**
-- Policy conditions `trusteer`, `threatInsights`, `geoLocation`, `webhooks` are accepted by the policy API.
-- Threat detection config is `inactive`.
-- Webhook purpose `external_risk` exists: "Perform additional access policy checks with an external information point". **This is the realistic way to demo IFC's proprietary signals**: the policy calls IFC's (our stub) risk service and acts on its answer.
+**What `[LIVE]` told us (rows 76 to 82 in section 0.1; the old plan was wrong in three places)**
+- Threat detection cannot be activated (PUT 204, status stays `inactive`); Trusteer / `geoLocation` are licence-gated (`civ.subscription`) and a policy using them fails at sign-in (`CSIAC5136E`).
+- **The `external_risk` webhook does NOT work as a policy hook** (accepted, never called). The earlier claim "this is the realistic way to demo IFC's signals" is withdrawn.
+- A custom or enterprise attribute (`fraud_flag`) in a policy rule is accepted but not enforced. **Groups and the `ipAddress` condition are enforced.** `X-Forwarded-For` is ignored.
 
-**Build steps**
-1. `stubs/risk-engine` (port 4020): `POST /risk {user, ip, ua}` returns `{score, level, reasons[]}`; deterministic rules plus a "credential stuffing" counter.
-2. `POST /config/v1.0/webhooks/` with purpose `external_risk` pointing at the stub (public URL needed, see Tunnel below).
-3. Policy `ifc-demo-risk`: rule using `webhooks` condition: deny on `high`, MFA on `medium`, allow on `low`.
-4. Attack simulation `demo/uc05-risk/stuffing.js`: loops login attempts with rotating `X-Forwarded-For` and user agents against the app's login; the stub increments counters.
-5. Admin view: `GET /v1.0/events` filtered to this app, printed as a decision table.
+**What is built**
+- `stubs/risk-engine/` (`engine.js` scoring + decision log, `enforcer.js` Verify actions, `server.js` admin page and API on :4060).
+- `demo/uc05-risk/` (`common, setup, wire, run, serve, attack, verify, teardown, README`). `wire.js` opens the tunnel, starts the engine and creates the notification webhook (poll fallback without a tunnel).
+- Objects `ifc-demo-uc05-*`: 5 users with a validated TOTP, groups `step-up` and `deny`, policy `policy-risk` (IP deny rule, deny group, step-up group = `ACTION_MFA_ALWAYS` totp, allow), apps `app-login` (code + PKCE) and `app-console` (password grant). The webhook exists only while `run.js` / `serve.js` run.
 
-**Human steps:** `[HUMAN]` ask IBM to **activate threat detection** and enable Adaptive access (Trusteer). `[HUMAN]` provide a public HTTPS URL (tunnel, e.g. ngrok/cloudflared) for the webhook.
+**What is proven `[LIVE]` (run.js scenarios A to H)**
+- A/B: real-time feed registered; normal sign-in = password only; ALLOW decision with IP, device, geo as source.
+- C **Credential stuffing:** 5 accounts, wrong passwords from one source with automation User-Agents -> score 75 HIGH (`IP_MANY_USERS` 65 + `UA_AUTOMATION` 10) -> the IP goes into the policy's `ipAddress` deny rule (about 0.8 s after the last guess, enforcement 0.2 s) -> a correct password from that IP is refused `CSIAQ0278E`; lifting the block restores access.
+- D **One account attacked:** 3 wrong passwords = MEDIUM (45) -> step-up group -> next sign-in needs the authenticator-app code (and works with it); other customers unaffected; 5+ = HIGH -> deny group (swap), Verify also locks the account; analyst unlock (new password) + release -> password-only sign-in again.
+- E **IFC's own signals:** `POST /signal` (SIU referral, weight 70) denies a customer with no failed login (0.6 s); a weak signal (35) steps up; a threat-intel IP goes into the IP deny rule; malformed signals are 400.
+- F **Admin view:** `GET /decisions/{id}` and the page on :4060 show level, score, action, every reason with weight and evidence, and the source signals (the real Verify events with IP, User-Agent, geo, cause; or IFC's signal with source). Enforcement and its timing are recorded.
+- G **Audit:** Verify's events API shows the failed sign-ins, the engine's group and policy changes and the step-up success.
+- H **Native features probed and recorded as blocked:** ITDR create 201 / activate refused, Trusteer licence, `external_risk` 0 calls.
 
-**Open risks:** `X-Forwarded-For` spoofing may not be honoured by the SaaS edge; webhook policy wiring unverified; message to IFC: proprietary signals work as policy inputs via `external_risk`, not as Trusteer model features.
+**What is NOT proven**
+- Verify's native adaptive access and threat detection (IBM must enable them); the `external_risk` contract.
+- Several distinct source IPs (one laptop = one IP; use a phone hotspot `[HUMAN]`). The stuffing run therefore varies accounts and User-Agents, not IPs.
+- The scoring is explicit rules `[INFER]`, not a learned model. There is no API to push IFC signals into Verify's own risk score.
+- A policy deny does not appear in the events API; the denial is shown on the hosted page and in the engine's own decision log.
+
+**Human steps:** `[HUMAN]` outbound ssh for the tunnel (`openTunnel`; URL changes each start, so no manual tunnel is needed). `[HUMAN]` a real-browser pass: `node demo/uc05-risk/serve.js`, then `attack.js signin sophie` (URL), `attack.js account sophie`, sign in again. `[HUMAN]` ask IBM: activate Threat detection and Adaptive access (Trusteer), document the `external_risk` contract, say whether IFC signals can feed the native risk score, and give an integrations API.
+
+**Message to IFC:** IFC's signals act as IFC-side policy inputs through groups and IP rules, not as features of IBM's risk model.
 
 ---
 
@@ -612,7 +632,7 @@ Legend per use case: **Status** (can Bob build it fully?), **Build steps** (auto
 |---|---|---|---|
 | 1 | **Email IBM now** (template in section 4). | UC-01 Track B, UC-05, UC-10, UC-11 | 10 min to send, days to get answers |
 | 2 | Install **IBM Verify** app on 1-2 phones. For UC-06: `node demo/uc06-voice/enroll-phone.js`, scan, then `node demo/uc06-voice/run.js --push`. | UC-04 (`enroll-phone.js`, twice), UC-06, UC-14 push | 10 min |
-| 3 | Create a **public tunnel** (ngrok/cloudflared) for webhooks and back-channel logout. | UC-05, UC-08, UC-13 | 15 min |
+| 3 | **Tunnel:** `stubs/sms-gateway/tunnel.js` (`ssh -R` to localhost.run, fixed and verified, finding 82) opens one automatically for UC-05; UC-08 back-channel and UC-13 still need a URL you pass in. | UC-05 (automatic), UC-08, UC-13 | 5 min |
 | 4 | **Closed (finding 59):** no `mkcert` / hostname needed for UC-02. | UC-02 | 0 |
 | 5 | Provide a test mailbox you can read (or several aliases). UC-01 browser pass: `node demo/uc01-registration/serve.js`, open `http://localhost:4011` (steps in UC-01 above). | UC-01, UC-03, UC-06, UC-14 | 5 min |
 | 6 | Run the passkey ceremony once in a real browser: `node demo/uc02-passkeys/setup.js && node demo/uc02-passkeys/serve.js`, add a passkey at `https://trialverify.verify.ibm.com/usc/` as `ifc-demo-uc02-alice`, sign in at `http://localhost:4023` (steps in `demo/uc02-passkeys/README.md`). | UC-02 | 15 min |
@@ -628,7 +648,7 @@ Legend per use case: **Status** (can Bob build it fully?), **Build steps** (auto
 > Tenant `trialverify.verify.ibm.com` (EU trial) for the Intact RFP technical evaluation. Please enable:
 > 1. Flow designer (API reports "not subscribed: CI-49771") and User forms.
 > 2. Branding/themes (trial returns CSIAZ3060E).
-> 3. Adaptive access (Trusteer) and activate Threat detection (config is `inactive`).
+> 3. Adaptive access (Trusteer) and activate Threat detection (config is `inactive`; `PUT status:active` returns 204 but stays inactive; `trusteer` policy conditions need `civ.subscription`). Please also document the request/response contract of the `external_risk` webhook policy condition (the policy accepts it but never calls the URL), and say whether customer fraud signals can be fed into the native risk score.
 > 4. Passwordless (passkey-only) sign-in on the Cloud Directory login page (the API route returns CSIAH0026E "not authorized to use passkey for passwordless login"; `passwordless.fido` stays false).
 > 5. SMS and voice OTP delivery (API returns CSIAP3545E / CSIAP3546E "not supported for this account"); a customer SMS gateway via `external_sms` webhook + SMS provider already works (finding 58); please confirm quota for IBM's own SMS.
 >
@@ -640,7 +660,7 @@ Legend per use case: **Status** (can Bob build it fully?), **Build steps** (auto
 2. **UC-01 (Track A), UC-09, UC-13, UC-14, UC-15 built and verified.** UC-15 next human steps: browser consent grant (5 min).
 3. **UC-07 (built, browser login pending), UC-06 (built, push pending a phone), UC-03 (built, partial: one browser pass and the e-mail-code route re-run pending)** (UC-01 Track A is built and verified).
 4. **UC-08 (built, browser + tunnel pending)**, **UC-02 (built, partial: real-device passkey pending)**, then **UC-04 (built and verified with a simulated IBM Verify app; real phone push pending)**.
-5. **UC-10 (partial, built; branding and domains need IBM)**, **UC-11 (partial, built; native JIT needs IBM)**, then **UC-12, UC-05** (blocked or partial).
+5. **UC-10 (partial, built; branding and domains need IBM)**, **UC-11 (partial, built; native JIT needs IBM)**, then **UC-12** and **UC-05** (partial, built: IFC-side risk engine proven; native Verify adaptive and threat detection need IBM).
 
 ## 6. Changes made to the repo during this session
 
