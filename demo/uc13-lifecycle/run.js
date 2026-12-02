@@ -35,6 +35,18 @@ async function main() {
 
   // Start in-process Ops Queue stub for logging during the test
   const opsStub = await startServer(4049, { seedEvents: false });
+  // Mirror every event to the live dashboard (serve.js on :4040) when it is running, so a presenter
+  // can watch the queue fill. Best effort: no dashboard, no problem.
+  const localPushEvent = opsStub.pushEvent;
+  opsStub.pushEvent = (type, fields) => {
+    fetch(`http://127.0.0.1:${c.OPS_QUEUE_PORT}/api/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type, ...fields }),
+      signal: AbortSignal.timeout(2000),
+    }).catch(() => {});
+    return localPushEvent(type, fields);
+  };
   const brokerApp = oauthClient(st.app.clientId, st.app.clientSecret);
   const resourceSts = oauthClient(st.sts.clientId, st.sts.secret);
   const elena = st.users.elena;
