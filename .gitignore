@@ -122,3 +122,8 @@ dist
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+
+# Office lock files and deck render scratch
+~$*
+deck/preview/
+__pycache__/
